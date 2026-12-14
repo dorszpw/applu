@@ -4,8 +4,8 @@ apply plugin: 'org.jetbrains.kotlin.android'
 
 android {
     defaultConfig {
-        versionCode 200
-        versionName "2.0.0"
+        versionCode 201
+        versionName "2.0.1"
         minSdkVersion 23
         compileSdkVersion 36
         targetSdkVersion 36

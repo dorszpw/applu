@@ -6,36 +6,22 @@ import android.widget.RemoteViews
 import pl.coddev.applu.R
 import pl.coddev.applu.enums.WidgetActions
 import pl.coddev.applu.utils.Prefs
-import pl.coddev.applu.utils.Prefs.getLastApps
 
 /**
  * Created by dorszpw on 23/07/15.
  */
 abstract class UninstallWidgetM : UninstallWidget() {
     abstract override fun getRemoteViews(context: Context): RemoteViews
-    override fun getLastApp(action: String?, widgetId: Int): String? {
-        if (action == null) return null
-        var lastApp = ""
-        val buttonNumber = action.substring(action.length - 1).toInt()
-        // get from "display" list
-        val lastApps = getLastApps(widgetId)!!.split("\\|".toRegex()).toTypedArray()
-        if (lastApps.size >= buttonNumber) {
-            lastApp = lastApps[buttonNumber - 1]
-        }
-        return lastApp
-    }
-
     override fun setupLastAppsButtons(widgetId: Int, views: RemoteViews, context: Context, ids: IntArray) {
         val lastAppsSyncString = Prefs.getLastAppsSync(widgetId)
         val lastAppsSync = lastAppsSyncString!!.split("\\|".toRegex())
-        views.setOnClickPendingIntent(R.id.lastApp1, buildPendingIntent(context, WidgetActions.BUTTON_LASTAPP1.name, ids))
-        views.setOnClickPendingIntent(R.id.lastApp2, buildPendingIntent(context, WidgetActions.BUTTON_LASTAPP2.name, ids))
-        views.setOnClickPendingIntent(R.id.lastApp3, buildPendingIntent(context, WidgetActions.BUTTON_LASTAPP3.name, ids))
-        views.setOnClickPendingIntent(R.id.lastApp4, buildPendingIntent(context, WidgetActions.BUTTON_LASTAPP4.name, ids))
-        views.setOnClickPendingIntent(R.id.lastApp5, buildPendingIntent(context, WidgetActions.BUTTON_LASTAPP5.name, ids))
-        views.setOnClickPendingIntent(R.id.lastApp6, buildPendingIntent(context, WidgetActions.BUTTON_LASTAPP6.name, ids))
-        views.setOnClickPendingIntent(R.id.lastApp7, buildPendingIntent(context, WidgetActions.BUTTON_LASTAPP7.name, ids))
-        views.setOnClickPendingIntent(R.id.lastApp8, buildPendingIntent(context, WidgetActions.BUTTON_LASTAPP8.name, ids))
+        for (slot in 1..8) {
+            val buttonId = context.resources.getIdentifier("lastApp$slot", "id", context.packageName)
+            if (buttonId == 0) continue
+            views.setOnClickPendingIntent(buttonId,
+                    buildActivityPendingIntent(context, widgetId, REQUEST_LAST_APP_BASE + slot,
+                            LaunchAppActivity.forLastAppSlot(context, widgetId, slot, this.javaClass)))
+        }
         var hideLabel = false
         for (i in 0 until Prefs.LAST_APPS_MAX_SIZE) {
             val id = context.resources.getIdentifier("lastApp" + (i + 1), "id", context.packageName)

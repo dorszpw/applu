@@ -47,6 +47,10 @@ class DataService : Service() {
 
     companion object {
         var gettingAllInstalledApps: AtomicBoolean = AtomicBoolean(false)
+
+        /** True only while the installed-app list is actually being read (no debounce delay). */
+        @Volatile
+        var loadingAppList = false
         private const val TAG = "DataService"
         private var forceUpdateLabels = false
 
@@ -56,6 +60,7 @@ class DataService : Service() {
                 val start = Calendar.getInstance().timeInMillis
                 Log.d(TAG, "getAllInstalledApps start $start")
 
+                loadingAppList = true
                 updateAllWidgetsOnAction(WidgetActions.ON_RELOAD_APP_LIST)
 
                 try {
@@ -96,6 +101,7 @@ class DataService : Service() {
                     ).show()
                     Log.e(TAG, "getAllInstalledApps: {${e.message}", e)
                 }
+                loadingAppList = false
                 updateAllWidgetsOnAction(WidgetActions.RELOADED_APP_LIST)
                 Log.d(
                     TAG, "getAllInstalledApps END, duration = " +
