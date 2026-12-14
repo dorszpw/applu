@@ -14,7 +14,6 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.StrikethroughSpan
 import android.view.View
 import android.widget.RemoteViews
-import android.widget.Toast
 import androidx.core.content.ContextCompat
 import pl.coddev.applu.App
 import pl.coddev.applu.R
@@ -24,7 +23,6 @@ import pl.coddev.applu.service.DataService
 import pl.coddev.applu.service.PInfoHandler
 import pl.coddev.applu.utils.Constants
 import pl.coddev.applu.utils.Log
-import pl.coddev.applu.utils.Prefs.addToLastAppsSync
 import pl.coddev.applu.utils.Prefs.getAppIndex
 import pl.coddev.applu.utils.Prefs.setAppIndex
 import pl.coddev.applu.utils.Prefs.setCurrentApp
@@ -65,6 +63,11 @@ abstract class UninstallWidget : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.clearButton, buildPendingIntent(context, WidgetActions.BUTTON_CLEAR.name, ids))
             views.setOnClickPendingIntent(R.id.reloadButton, buildPendingIntent(context, WidgetActions.FORCE_RELOAD.name, ids))
 
+            // A full update must state the spinner's visibility itself: the launcher may coalesce
+            // the partial show/hide updates with this one and keep whatever state it last drew.
+            views.setViewVisibility(R.id.progressBar,
+                    if (DataService.loadingAppList) View.VISIBLE else View.GONE)
+
             setupLastAppsButtons(widgetId, views, context, ids)
             setupRemoveAllButton(views, context, ids)
             PInfoHandler.setAppIndex(widgetId, getAppIndex(widgetId))
@@ -76,12 +79,13 @@ abstract class UninstallWidget : AppWidgetProvider() {
                 val pinfo = PInfoHandler.getCurrentPInfo(widgetId)
                 if (pinfo != null) {
                     packageName = pinfo.pname
+                    // Buttons that open activities must use activity PendingIntents: a widget's
+                    // broadcast receiver is not allowed to start activities on Android 14+.
                     views.setOnClickPendingIntent(R.id.uninstallButton,
-                            buildPendingIntentForActionButtons(context, packageName,
-                                    WidgetActions.BUTTON_UNINSTALL.name, ids))
+                            buildUninstallPendingIntent(context, packageName, widgetId))
                     views.setOnClickPendingIntent(R.id.launchButton,
-                            buildPendingIntentForActionButtons(context, packageName,
-                                    WidgetActions.BUTTON_LAUNCH.name, ids))
+                            buildActivityPendingIntent(context, widgetId, REQUEST_LAUNCH,
+                                    LaunchAppActivity.forPackage(context, widgetId, packageName)))
                     Log.d(TAG, "App package name: " + pinfo.pname)
                     val iconBitmap = Cache.instance?.getBitmapFromMemCache(pinfo.pname, pm)
                     views.setImageViewBitmap(R.id.launchButton, iconBitmap)
@@ -144,6 +148,19 @@ abstract class UninstallWidget : AppWidgetProvider() {
         return PendingIntent.getBroadcast(context, widgetId, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
+    fun buildActivityPendingIntent(context: Context, widgetId: Int, button: Int, intent: Intent): PendingIntent {
+        // extras are not part of PendingIntent identity, so each button of each widget needs its own request code
+        return PendingIntent.getActivity(context, widgetId * 100 + button, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun buildUninstallPendingIntent(context: Context, packageName: String, widgetId: Int): PendingIntent {
+        val uninstallIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName"))
+        uninstallIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        uninstallIntent.putExtra("android.intent.extra.UNINSTALL_ALL_USERS", true)
+        return buildActivityPendingIntent(context, widgetId, REQUEST_UNINSTALL, uninstallIntent)
+    }
+
     // separate method to add packageName, just to be sure that what user uninstalls is right
     private fun buildPendingIntentForActionButtons(context: Context?, packageName: String?,
                                                    actionName: String?, ids: IntArray?): PendingIntent {
@@ -160,7 +177,6 @@ abstract class UninstallWidget : AppWidgetProvider() {
         val appWidgetManager = AppWidgetManager.getInstance(context)
         if (appWidgetIds != null) {
             val widgetId = appWidgetIds[0]
-            val currentApp: String?
             val actionString = intent.action
             Log.d(TAG, "Intent action: $actionString")
             action = try {
@@ -168,31 +184,7 @@ abstract class UninstallWidget : AppWidgetProvider() {
             } catch (e: IllegalArgumentException) {
                 WidgetActions.OTHER
             }
-            if (action == WidgetActions.BUTTON_UNINSTALL) {
-                currentApp = intent.getStringExtra(Constants.CURRENT_APP)
-                if (currentApp != null && currentApp != "") {
-                    val packageUri = Uri.parse("package:$currentApp")
-                    val uninstallIntent = Intent(Intent.ACTION_DELETE, packageUri)
-                    uninstallIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                    uninstallIntent.putExtra("android.intent.extra.UNINSTALL_ALL_USERS", true)
-                    context.startActivity(uninstallIntent)
-                }
-            } else if (action == WidgetActions.BUTTON_LAUNCH) {
-                currentApp = intent.getStringExtra(Constants.CURRENT_APP)
-                if (currentApp != null && currentApp != "") {
-                    try {
-                        val i = context.packageManager.getLaunchIntentForPackage(currentApp)
-                        if (i != null) {
-                            i.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                            context.startActivity(i)
-                            addToLastAppsSync(currentApp, widgetId)
-                        }
-                    } catch (e: Exception) {
-                        if (e.message != null) Log.d(TAG, e.message!!) else e.printStackTrace()
-                        Toast.makeText(context, R.string.cannot_run_app, Toast.LENGTH_LONG).show()
-                    }
-                }
-            } else if (action == WidgetActions.FORCE_RELOAD) {
+            if (action == WidgetActions.FORCE_RELOAD) {
                 DataService.setForceUpdateLabels()
                 onUpdate(context, appWidgetManager, appWidgetIds)
             } else if (action == WidgetActions.ON_RELOAD_APP_LIST) {
@@ -202,22 +194,6 @@ abstract class UninstallWidget : AppWidgetProvider() {
                 onUpdate(context, appWidgetManager, appWidgetIds)
             } else if (action == WidgetActions.ADDED_OR_REMOVED_APP) {
                 onUpdate(context, appWidgetManager, appWidgetIds)
-            } else if (actionString != null && actionString.contains("LASTAPP")) {
-                currentApp = getLastApp(actionString, widgetId)
-                try {
-                    if (currentApp != null && currentApp != "") {
-                        val i = context.packageManager.getLaunchIntentForPackage(currentApp)
-                        if (i != null) {
-                            i.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                            context.startActivity(i)
-                            addToLastAppsSync(currentApp, widgetId)
-                            onUpdate(context, appWidgetManager, appWidgetIds)
-                        }
-                    }
-                } catch (e: Exception) {
-                    if (e.message != null) Log.d(TAG, e.message!!) else e.printStackTrace()
-                    Toast.makeText(context, R.string.cannot_run_app, Toast.LENGTH_LONG).show()
-                }
             } else if (actionString != null && actionString.contains("BUTTON")) {
                 Utils.displayRateQuestionIfNeeded()
                 onUpdate(context, appWidgetManager, appWidgetIds)
@@ -244,10 +220,6 @@ abstract class UninstallWidget : AppWidgetProvider() {
         appWidgetManager.partiallyUpdateAppWidget(widgetId, views)
     }
 
-    open fun getLastApp(action: String?, widgetId: Int): String? {
-        return null
-    }
-
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
         Log.d(TAG, "onDeleted")
@@ -256,6 +228,9 @@ abstract class UninstallWidget : AppWidgetProvider() {
     companion object {
         private const val TAG = "UninstallWidget"
         private var widgetId = 0
+        const val REQUEST_LAUNCH = 0
+        const val REQUEST_UNINSTALL = 1
+        const val REQUEST_LAST_APP_BASE = 10 // + slot 1..8
 
 
 
